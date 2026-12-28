@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.servio.app",
       "adaptiveIcon": {
         "backgroundColor": "#7047EB"
       }
@@ -19,6 +20,16 @@
       "expo-status-bar",
       "expo-secure-store",
       "expo-build-properties"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "61e6989c-3c72-4722-b264-ad0a2ecacd06"
+      }
+    }
   }
 }
