@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.servio.app",
       "adaptiveIcon": {
         "backgroundColor": "#7047EB"
       }
