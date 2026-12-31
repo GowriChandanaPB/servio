@@ -11,7 +11,7 @@ from fastapi import (
     status,
 )
 from sqlalchemy.orm import Session
-from supabase import create_client
+from storage3 import SyncStorageClient
 
 from app.database.session import get_db
 from app.core.config import settings
@@ -80,12 +80,12 @@ async def upload_service_image(
     file_path = f"services/{uuid.uuid4()}.{extension}"
 
     try:
-        supabase = create_client(
-            settings.SUPABASE_URL,
-            settings.SUPABASE_SERVICE_ROLE_KEY,
+        storage = SyncStorageClient(
+            url=f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/",
+            headers={"apikey": settings.SUPABASE_SERVICE_ROLE_KEY},
         )
 
-        supabase.storage.from_(BUCKET_NAME).upload(
+        storage.from_(BUCKET_NAME).upload(
             file_path,
             image_bytes,
             file_options={
@@ -94,9 +94,7 @@ async def upload_service_image(
             },
         )
 
-        public_url = supabase.storage.from_(BUCKET_NAME).get_public_url(
-            file_path
-        )
+        public_url = storage.from_(BUCKET_NAME).get_public_url(file_path)
 
         return {
             "image_url": public_url,

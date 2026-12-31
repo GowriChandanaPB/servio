@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from app.api.v1.endpoints import services as service_endpoints
 from app.models.service import Service
 
 
@@ -119,6 +120,78 @@ def test_services_are_paginated(client, db_session, service):
     assert payload["page"] == 1
     assert payload["page_size"] == 2
     assert payload["total_pages"] == 2
+
+
+def test_admin_can_upload_image_and_save_returned_url(
+    client, admin_headers, monkeypatch
+):
+    public_url = "https://storage.example.test/service-images/test.jpg"
+    client_config = {}
+
+    class FakeBucket:
+        def upload(self, path, contents, file_options):
+            assert path.startswith("services/")
+            assert contents == b"test image bytes"
+            assert file_options["content-type"] == "image/jpeg"
+
+        def get_public_url(self, path):
+            return public_url
+
+    class FakeStorage:
+        def __init__(self, url, headers):
+            client_config["url"] = url
+            client_config["headers"] = headers
+
+        def from_(self, bucket_name):
+            assert bucket_name == "service-images"
+            return FakeBucket()
+
+    monkeypatch.setattr(service_endpoints, "SyncStorageClient", FakeStorage)
+
+    uploaded = client.post(
+        "/api/v1/services/upload-image",
+        headers=admin_headers,
+        files={"file": ("service.jpg", b"test image bytes", "image/jpeg")},
+    )
+
+    assert uploaded.status_code == 200
+    assert uploaded.json()["image_url"] == public_url
+    assert "Authorization" not in client_config["headers"]
+    assert set(client_config["headers"]) == {"apikey"}
+    assert client_config["url"].endswith("/storage/v1/")
+
+    created = client.post(
+        "/api/v1/services",
+        headers=admin_headers,
+        json={
+            "name": "Test Image Service",
+            "category": "Testing",
+            "description": "Service with a verified test image URL",
+            "price": "42.00",
+            "duration_minutes": 30,
+            "image_url": uploaded.json()["image_url"],
+        },
+    )
+
+    assert created.status_code == 201
+    assert created.json()["image_url"] == public_url
+
+
+def test_customer_cannot_upload_image(client, customer_headers, monkeypatch):
+    def fail_if_storage_is_created(*args, **kwargs):
+        raise AssertionError("Storage client should not be created for a customer")
+
+    monkeypatch.setattr(
+        service_endpoints, "SyncStorageClient", fail_if_storage_is_created
+    )
+
+    response = client.post(
+        "/api/v1/services/upload-image",
+        headers=customer_headers,
+        files={"file": ("service.jpg", b"test image bytes", "image/jpeg")},
+    )
+
+    assert response.status_code == 403
 
 
 def test_unknown_service_id_returns_not_found(client):
