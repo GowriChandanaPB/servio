@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_SERVICE_ROLE_JWT: str = ""
 
     @field_validator("CORS_ORIGINS")
     @classmethod

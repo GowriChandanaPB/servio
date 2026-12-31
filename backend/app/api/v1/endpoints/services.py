@@ -11,7 +11,8 @@ from fastapi import (
     status,
 )
 from sqlalchemy.orm import Session
-from storage3 import SyncStorageClient
+from supabase import create_client
+from supabase.lib.client_options import SyncClientOptions
 
 from app.database.session import get_db
 from app.core.config import settings
@@ -70,7 +71,11 @@ async def upload_service_image(
             detail="Image size must be 5 MB or less.",
         )
 
-    if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+    if (
+        not settings.SUPABASE_URL
+        or not settings.SUPABASE_SERVICE_ROLE_KEY
+        or not settings.SUPABASE_SERVICE_ROLE_JWT
+    ):
         raise HTTPException(
             status_code=500,
             detail="Supabase Storage is not configured.",
@@ -80,12 +85,19 @@ async def upload_service_image(
     file_path = f"services/{uuid.uuid4()}.{extension}"
 
     try:
-        storage = SyncStorageClient(
-            url=f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/",
-            headers={"apikey": settings.SUPABASE_SERVICE_ROLE_KEY},
+        supabase = create_client(
+            settings.SUPABASE_URL,
+            settings.SUPABASE_SERVICE_ROLE_KEY,
+            options=SyncClientOptions(
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.SUPABASE_SERVICE_ROLE_JWT}"
+                    )
+                }
+            ),
         )
 
-        storage.from_(BUCKET_NAME).upload(
+        supabase.storage.from_(BUCKET_NAME).upload(
             file_path,
             image_bytes,
             file_options={
@@ -94,7 +106,7 @@ async def upload_service_image(
             },
         )
 
-        public_url = storage.from_(BUCKET_NAME).get_public_url(file_path)
+        public_url = supabase.storage.from_(BUCKET_NAME).get_public_url(file_path)
 
         return {
             "image_url": public_url,

@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from app.api.v1.endpoints import services as service_endpoints
+from app.core.config import settings
 from app.models.service import Service
 
 
@@ -125,8 +126,19 @@ def test_services_are_paginated(client, db_session, service):
 def test_admin_can_upload_image_and_save_returned_url(
     client, admin_headers, monkeypatch
 ):
+    from supabase import create_client as build_supabase_client
+
     public_url = "https://storage.example.test/service-images/test.jpg"
     client_config = {}
+    secret_key = "sb_secret_test_key"
+    service_role_jwt = (
+        "eyJhbGciOiJIUzI1NiJ9."
+        "eyJyb2xlIjoic2VydmljZV9yb2xlIn0."
+        "test-signature"
+    )
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://project.example.test")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", secret_key)
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_JWT", service_role_jwt)
 
     class FakeBucket:
         def upload(self, path, contents, file_options):
@@ -138,15 +150,23 @@ def test_admin_can_upload_image_and_save_returned_url(
             return public_url
 
     class FakeStorage:
-        def __init__(self, url, headers):
-            client_config["url"] = url
-            client_config["headers"] = headers
-
         def from_(self, bucket_name):
             assert bucket_name == "service-images"
             return FakeBucket()
 
-    monkeypatch.setattr(service_endpoints, "SyncStorageClient", FakeStorage)
+    class FakeSupabase:
+        storage = FakeStorage()
+
+    def fake_create_client(url, key, options):
+        actual_client = build_supabase_client(url, key, options=options)
+        client_config["headers"] = {
+            name.lower(): value
+            for name, value in actual_client.storage._headers.items()
+        }
+        client_config["url"] = url
+        return FakeSupabase()
+
+    monkeypatch.setattr(service_endpoints, "create_client", fake_create_client)
 
     uploaded = client.post(
         "/api/v1/services/upload-image",
@@ -156,9 +176,13 @@ def test_admin_can_upload_image_and_save_returned_url(
 
     assert uploaded.status_code == 200
     assert uploaded.json()["image_url"] == public_url
-    assert "Authorization" not in client_config["headers"]
-    assert set(client_config["headers"]) == {"apikey"}
-    assert client_config["url"].endswith("/storage/v1/")
+    assert client_config["headers"]["apikey"] == secret_key
+    assert client_config["headers"]["authorization"] == (
+        f"Bearer {service_role_jwt}"
+    )
+    assert secret_key not in client_config["headers"]["authorization"]
+    assert service_role_jwt not in client_config["headers"]["apikey"]
+    assert client_config["url"] == "https://project.example.test"
 
     created = client.post(
         "/api/v1/services",
@@ -178,11 +202,13 @@ def test_admin_can_upload_image_and_save_returned_url(
 
 
 def test_customer_cannot_upload_image(client, customer_headers, monkeypatch):
-    def fail_if_storage_is_created(*args, **kwargs):
-        raise AssertionError("Storage client should not be created for a customer")
+    def fail_if_supabase_client_is_created(*args, **kwargs):
+        raise AssertionError(
+            "Storage client should not be created for a customer"
+        )
 
     monkeypatch.setattr(
-        service_endpoints, "SyncStorageClient", fail_if_storage_is_created
+        service_endpoints, "create_client", fail_if_supabase_client_is_created
     )
 
     response = client.post(
@@ -192,6 +218,30 @@ def test_customer_cannot_upload_image(client, customer_headers, monkeypatch):
     )
 
     assert response.status_code == 403
+
+
+def test_admin_upload_fails_closed_without_service_role_jwt(
+    client, admin_headers, monkeypatch
+):
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://project.example.test")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_test")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_JWT", "")
+
+    def fail_if_supabase_client_is_created(*args, **kwargs):
+        raise AssertionError("Supabase client must not be created without a JWT")
+
+    monkeypatch.setattr(
+        service_endpoints, "create_client", fail_if_supabase_client_is_created
+    )
+
+    response = client.post(
+        "/api/v1/services/upload-image",
+        headers=admin_headers,
+        files={"file": ("service.jpg", b"test image bytes", "image/jpeg")},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Supabase Storage is not configured."
 
 
 def test_unknown_service_id_returns_not_found(client):
